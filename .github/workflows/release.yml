@@ -1,0 +1,77 @@
+name: Mackindro Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  backend-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install, Build & Run Security Tests
+        working-directory: backend
+        run: |
+          npm ci
+          npm run build
+          npm test
+          npm audit --omit=dev
+
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build MackindroMac
+        working-directory: macos/MackindroMac
+        run: |
+          swift build -c release
+          mkdir -p ../../dist/macos
+          cp .build/release/MackindroMac ../../dist/macos/MackindroMac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MackindroMac-arm64
+          path: dist/macos/MackindroMac
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build Android APK
+        working-directory: android/MackindroAndroid
+        run: gradle assembleRelease || gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MackindroAndroid-apk
+          path: android/MackindroAndroid/app/build/outputs/apk/**/*.apk
+
+  release:
+    needs: [backend-security, build-macos, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/MackindroMac-arm64/MackindroMac
+            artifacts/MackindroAndroid-apk/*.apk
+          generate_release_notes: true

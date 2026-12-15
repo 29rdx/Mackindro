@@ -1,0 +1,18 @@
+# Node / Backend
+backend/node_modules/
+backend/dist/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+
+# Swift / macOS
+macos/MackindroMac/.build/
+.DS_Store
+
+# Android / Gradle
+android/MackindroAndroid/.gradle/
+android/MackindroAndroid/local.properties
+android/MackindroAndroid/app/build/
+android/MackindroAndroid/build/
+*.iml
