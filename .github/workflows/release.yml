@@ -54,7 +54,12 @@ jobs:
           gradle-version: '8.10.2'
       - name: Build Signed Android APK
         working-directory: android/MackindroAndroid
+        env:
+          MACKINDRO_KEYSTORE_PATH: /tmp/mackindro-release.jks
+          MACKINDRO_KEYSTORE_PASS: mackindro123
+          MACKINDRO_KEY_ALIAS: mackindro
         run: |
+          keytool -genkeypair -v -keystore /tmp/mackindro-release.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias mackindro -storepass mackindro123 -keypass mackindro123 -dname "CN=Mackindro,O=Mackindro,C=US"
           gradle assembleRelease
           mkdir -p ../../dist/android
           cp app/build/outputs/apk/release/*.apk ../../dist/android/Mackindro-Android.apk

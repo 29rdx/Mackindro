@@ -16,10 +16,27 @@ android {
         versionName = "1.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("MACKINDRO_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("MACKINDRO_KEYSTORE_PASS") ?: "mackindro123"
+                keyAlias = System.getenv("MACKINDRO_KEY_ALIAS") ?: "mackindro"
+                keyPassword = System.getenv("MACKINDRO_KEYSTORE_PASS") ?: "mackindro123"
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            val ksPath = System.getenv("MACKINDRO_KEYSTORE_PATH")
+            signingConfig = if (!ksPath.isNullOrBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
@@ -45,6 +46,16 @@ export function createMackindroServer(overrides?: Partial<AppConfig>): Mackindro
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const publicDir = path.resolve(__dirname, '../public');
   app.use('/android', express.static(path.join(publicDir, 'android')));
+  app.get('/download/mackindro.apk', (_req, res) => {
+    const localApk = path.resolve(__dirname, '../../dist/android/Mackindro-Android.apk');
+    if (fs.existsSync(localApk)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="Mackindro.apk"');
+      res.sendFile(localApk);
+      return;
+    }
+    res.redirect('https://github.com/29rdx/Mackindro/releases/latest/download/Mackindro-Android.apk');
+  });
   app.get('/', (_req, res) => res.redirect('/android'));
 
   app.use('/api/v1/auth', buildAuthRateLimiter(), createAuthRouter(db, config));
