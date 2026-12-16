@@ -117,8 +117,14 @@ final class MackindroState: ObservableObject {
     private var clipboardTimer: Timer?
     private var bonjourBrowser: NWBrowser?
 
+    private let urlSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg)
+    }()
+
     init() {
-        regenerateLocalPairingPreview()
         startClipboardMonitor()
         startBonjourDiscovery()
         Task {
@@ -127,7 +133,9 @@ final class MackindroState: ObservableObject {
     }
 
     func startInstantSession() async {
-        guard let url = URL(string: "\(serverUrl)/api/v1/devices/instant-session") else { return }
+        let targetUrl = "\(serverUrl)/api/v1/devices/instant-session"
+        NSLog("[Mackindro] Calling instant-session at %@", targetUrl)
+        guard let url = URL(string: targetUrl) else { return }
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -137,19 +145,24 @@ final class MackindroState: ObservableObject {
         ])
 
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let httpResp = resp as? HTTPURLResponse, httpResp.statusCode == 201,
+            let (data, resp) = try await urlSession.data(for: req)
+            let codeStatus = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            let bodyStr = String(data: data, encoding: .utf8) ?? ""
+            NSLog("[Mackindro] instant-session status=%d body=%@", codeStatus, bodyStr)
+            guard codeStatus == 201,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let token = json["accessToken"] as? String,
                   let devId = json["deviceId"] as? String,
                   let pid = json["pairingId"] as? String,
                   let code = json["securityCode"] as? String else {
+                self.statusBanner = "Relay error (HTTP \(codeStatus)) — tap Regenerate Code"
                 return
             }
             self.accessToken = token
             self.deviceId = devId
             self.pairingId = pid
             self.securityCode = code
+            self.bluetoothManager.pairingCodeToAdvertise = code
             let base = Self.publicBaseUrl()
             let urlString = "\(base)/android?code=\(code)"
             self.qrPayload = urlString
@@ -157,7 +170,8 @@ final class MackindroState: ObservableObject {
             self.statusBanner = "Live! Scan QR or enter \(code) on Android"
             connectRelayWebSocket()
         } catch {
-            self.statusBanner = "Start backend relay to go live (\(error.localizedDescription))"
+            NSLog("[Mackindro] instant-session error: %@", error.localizedDescription)
+            self.statusBanner = "Relay error: \(error.localizedDescription)"
         }
     }
 
@@ -256,7 +270,7 @@ final class MackindroState: ObservableObject {
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
 
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await urlSession.data(for: req)
             guard let httpResp = resp as? HTTPURLResponse else { return }
             if httpResp.statusCode == 201 {
                 await signIn(email: email, password: password)
@@ -277,7 +291,7 @@ final class MackindroState: ObservableObject {
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
 
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await urlSession.data(for: req)
             guard let httpResp = resp as? HTTPURLResponse, httpResp.statusCode == 200 else {
                 statusBanner = "Sign-in failed. Check credentials or relay URL."
                 return
@@ -302,7 +316,7 @@ final class MackindroState: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: ["idToken": idToken])
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await urlSession.data(for: req)
             guard let httpResp = resp as? HTTPURLResponse, httpResp.statusCode == 200,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let token = json["accessToken"] as? String else {
@@ -361,6 +375,7 @@ final class MackindroState: ObservableObject {
            let pid = json["pairingId"] as? String {
             self.pairingId = pid
             self.securityCode = code
+            self.bluetoothManager.pairingCodeToAdvertise = code
             let base = Self.publicBaseUrl()
             let urlString = "\(base)/android?code=\(code)"
             self.qrPayload = urlString

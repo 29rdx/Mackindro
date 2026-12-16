@@ -146,7 +146,13 @@ export function requireCsrfForCookies(req: Request, res: Response, next: NextFun
   const usesCookie = Boolean(req.cookies?.mackindro_access || req.cookies?.mackindro_refresh);
   const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
   const hasBearer = req.headers.authorization?.startsWith('Bearer ');
-  const isAuthEntry = ['/api/v1/auth/login', '/api/v1/auth/register', '/api/v1/auth/google'].includes(req.path);
+  const isAuthEntry = [
+    '/api/v1/auth/login',
+    '/api/v1/auth/register',
+    '/api/v1/auth/google',
+    '/api/v1/devices/instant-session',
+    '/api/v1/devices/instant-pair'
+  ].includes(req.path);
   if (!usesCookie || safeMethod || hasBearer || isAuthEntry) {
     next();
     return;

@@ -15,6 +15,7 @@ final class BluetoothManager: NSObject, ObservableObject {
     @Published var isScanning = false
     @Published var bluetoothStateText = "Initializing"
     @Published var nearbyDevices: [DiscoveredBluetoothDevice] = []
+    var pairingCodeToAdvertise: String = "000000"
 
     private var centralManager: CBCentralManager?
     private var peripheralManager: CBPeripheralManager?
@@ -98,6 +99,19 @@ extension BluetoothManager: CBPeripheralManagerDelegate {
             Task { @MainActor in
                 startAdvertising(deviceName: Host.current().localizedName ?? "Mackindro-Mac")
             }
+        }
+    }
+
+    nonisolated func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {
+        nonisolated(unsafe) let req = request
+        nonisolated(unsafe) let periph = peripheral
+        if req.characteristic.uuid.uuidString.caseInsensitiveCompare("6E400002-B5A3-F393-E0A9-E50E24DCCA9E") == .orderedSame {
+            Task { @MainActor in
+                req.value = Data(self.pairingCodeToAdvertise.utf8)
+                periph.respond(to: req, withResult: .success)
+            }
+        } else {
+            periph.respond(to: req, withResult: .attributeNotFound)
         }
     }
 }
