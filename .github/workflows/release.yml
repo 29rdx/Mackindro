@@ -52,13 +52,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
-      - name: Build Android APK
+      - name: Build Signed Android APK
         working-directory: android/MackindroAndroid
-        run: gradle assembleRelease || gradle assembleDebug
+        run: |
+          gradle assembleRelease
+          mkdir -p ../../dist/android
+          cp app/build/outputs/apk/release/*.apk ../../dist/android/Mackindro-Android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MackindroAndroid-apk
-          path: android/MackindroAndroid/app/build/outputs/apk/**/*.apk
+          path: dist/android/Mackindro-Android.apk
 
   release:
     needs: [backend-security, build-macos, build-android]
@@ -73,5 +76,5 @@ jobs:
         with:
           files: |
             artifacts/MackindroMac-arm64/MackindroMac
-            artifacts/MackindroAndroid-apk/*.apk
+            artifacts/MackindroAndroid-apk/Mackindro-Android.apk
           generate_release_notes: true
