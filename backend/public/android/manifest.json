@@ -1,0 +1,8 @@
+{
+  "name": "Mackindro",
+  "short_name": "Mackindro",
+  "start_url": "/android/",
+  "display": "standalone",
+  "background_color": "#080808",
+  "theme_color": "#080808"
+}

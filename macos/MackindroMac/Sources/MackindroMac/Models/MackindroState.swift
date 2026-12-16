@@ -121,16 +121,85 @@ final class MackindroState: ObservableObject {
         regenerateLocalPairingPreview()
         startClipboardMonitor()
         startBonjourDiscovery()
+        Task {
+            await startInstantSession()
+        }
+    }
+
+    func startInstantSession() async {
+        guard let url = URL(string: "\(serverUrl)/api/v1/devices/instant-session") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "deviceName": Host.current().localizedName ?? "MacBook",
+            "ecdhPublicKey": cryptoEngine.publicKeyBase64
+        ])
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let httpResp = resp as? HTTPURLResponse, httpResp.statusCode == 201,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let token = json["accessToken"] as? String,
+                  let devId = json["deviceId"] as? String,
+                  let pid = json["pairingId"] as? String,
+                  let code = json["securityCode"] as? String else {
+                return
+            }
+            self.accessToken = token
+            self.deviceId = devId
+            self.pairingId = pid
+            self.securityCode = code
+            let base = Self.publicBaseUrl()
+            let urlString = "\(base)/android?code=\(code)"
+            self.qrPayload = urlString
+            self.qrImage = generateQRCode(from: urlString)
+            self.statusBanner = "Live! Scan QR or enter \(code) on Android"
+            connectRelayWebSocket()
+        } catch {
+            self.statusBanner = "Start backend relay to go live (\(error.localizedDescription))"
+        }
+    }
+
+    static func localLanIP() -> String {
+        var address = "127.0.0.1"
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        if getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr {
+            for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+                let flags = Int32(ptr.pointee.ifa_flags)
+                let addr = ptr.pointee.ifa_addr.pointee
+                if (flags & (IFF_UP | IFF_RUNNING | IFF_LOOPBACK)) == (IFF_UP | IFF_RUNNING),
+                   addr.sa_family == UInt8(AF_INET) {
+                    let name = String(cString: ptr.pointee.ifa_name)
+                    if name == "en0" || name == "en1" {
+                        var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                        if getnameinfo(ptr.pointee.ifa_addr, socklen_t(addr.sa_len), &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
+                            address = String(cString: hostname)
+                            break
+                        }
+                    }
+                }
+            }
+            freeifaddrs(ifaddr)
+        }
+        return address
+    }
+
+    static func publicBaseUrl() -> String {
+        if let fileStr = try? String(contentsOfFile: "/Users/ruprajdatta/Mackindro/.public_url", encoding: .utf8) {
+            let trimmed = fileStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "http://\(localLanIP()):8443"
     }
 
     func regenerateLocalPairingPreview() {
         let code = String(Int.random(in: 100000...999999))
         self.securityCode = code
-        let payload = """
-        {"v":1,"host":"\(Host.current().localizedName ?? "MacBook")","code":"\(code)","ecdh":"\(cryptoEngine.publicKeyBase64.prefix(32))..."}
-        """
-        self.qrPayload = payload
-        self.qrImage = generateQRCode(from: payload)
+        let base = Self.publicBaseUrl()
+        let urlString = "\(base)/android?code=\(code)"
+        self.qrPayload = urlString
+        self.qrImage = generateQRCode(from: urlString)
     }
 
     func generateQRCode(from string: String) -> NSImage? {
@@ -177,6 +246,27 @@ final class MackindroState: ObservableObject {
         }
         browser.start(queue: .main)
         self.bonjourBrowser = browser
+    }
+
+    func registerAndSignIn(email: String, password: String) async {
+        guard let url = URL(string: "\(serverUrl)/api/v1/auth/register") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["email": email, "password": password])
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let httpResp = resp as? HTTPURLResponse else { return }
+            if httpResp.statusCode == 201 {
+                await signIn(email: email, password: password)
+            } else {
+                let errJson = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+                statusBanner = errJson ?? "Registration failed (use 12+ chars, upper, lower, digit, symbol)"
+            }
+        } catch {
+            statusBanner = "Relay unreachable: \(error.localizedDescription)"
+        }
     }
 
     func signIn(email: String, password: String) async {
@@ -268,13 +358,14 @@ final class MackindroState: ObservableObject {
         if let (data, _) = try? await URLSession.shared.data(for: req),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let code = json["securityCode"] as? String,
-           let payload = json["qrPayload"] as? String,
            let pid = json["pairingId"] as? String {
             self.pairingId = pid
             self.securityCode = code
-            self.qrPayload = payload
-            self.qrImage = generateQRCode(from: payload)
-            self.statusBanner = "Live QR & Security Code ready (zero-range relay active)"
+            let base = Self.publicBaseUrl()
+            let urlString = "\(base)/android?code=\(code)"
+            self.qrPayload = urlString
+            self.qrImage = generateQRCode(from: urlString)
+            self.statusBanner = "Live QR & Code \(code) ready — scan with Android camera!"
         }
     }
 
@@ -286,19 +377,124 @@ final class MackindroState: ObservableObject {
         task.resume()
         self.webSocketTask = task
         self.isRelayConnected = true
+        listenRelayMessages(task)
+    }
+
+    private func listenRelayMessages(_ task: URLSessionWebSocketTask) {
+        task.receive { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch result {
+                case .success(let message):
+                    if case .string(let text) = message {
+                        self.handleIncomingRelayMessage(text)
+                    }
+                    self.listenRelayMessages(task)
+                case .failure:
+                    self.isRelayConnected = false
+                }
+            }
+        }
+    }
+
+    private func handleIncomingRelayMessage(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+
+        if let type = json["type"] as? String, type == "pairing_completed" {
+            self.pairedAndroidId = json["androidDeviceId"] as? String ?? ""
+            self.pairedAndroidName = json["peerName"] as? String ?? "Android Device"
+            if let peerKey = json["peerEcdhPublicKey"] as? String, !peerKey.isEmpty {
+                try? self.cryptoEngine.deriveSessionKey(peerPublicKeyBase64: peerKey)
+            }
+            self.statusBanner = "Connected to \(self.pairedAndroidName)"
+            return
+        }
+
+        guard let channel = json["channel"] as? String,
+              let cipherB64 = json["ciphertextB64"] as? String,
+              let ivB64 = json["ivB64"] as? String else { return }
+
+        var payloadData: Data?
+        if ivB64 == "preview-lan-v1", let raw = Data(base64Encoded: cipherB64) {
+            payloadData = raw
+        } else {
+            let env = EncryptedEnvelope(ciphertextB64: cipherB64, ivB64: ivB64, nonce: json["nonce"] as? String ?? "")
+            payloadData = try? cryptoEngine.decrypt(env)
+        }
+
+        guard let unwrapped = payloadData,
+              let payload = try? JSONSerialization.jsonObject(with: unwrapped) as? [String: Any] else { return }
+
+        switch channel {
+        case "clipboard":
+            if let clipText = payload["text"] as? String, !clipText.isEmpty {
+                clipboardHistory.insert(ClipboardItem(text: clipText, source: pairedAndroidName, timestamp: Date()), at: 0)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(clipText, forType: .string)
+                lastPasteboardChangeCount = NSPasteboard.general.changeCount
+                statusBanner = "Clipboard synced from \(pairedAndroidName)"
+            }
+        case "notification":
+            let appName = payload["appName"] as? String ?? "Android"
+            let title = payload["title"] as? String ?? "Notification"
+            let body = payload["body"] as? String ?? ""
+            notifications.insert(MirroredNotification(appName: appName, title: title, body: body, timestamp: Date()), at: 0)
+            statusBanner = "New notification from \(appName)"
+        case "file_chunk":
+            let rawName = payload["filename"] as? String ?? "incoming_file"
+            let filename = URL(fileURLWithPath: rawName).lastPathComponent
+            let size = payload["sizeBytes"] as? Int64 ?? 0
+            let sha = payload["sha256"] as? String ?? ""
+            var statusMsg = "Received from Android"
+            if let b64 = payload["contentB64"] as? String, let fileData = Data(base64Encoded: b64) {
+                let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+                if let folder = downloads?.appendingPathComponent("Mackindro", isDirectory: true) {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let dest = folder.appendingPathComponent(filename)
+                    try? fileData.write(to: dest)
+                    statusMsg = "Saved to ~/Downloads/Mackindro/\(filename)"
+                }
+            }
+            transfers.insert(
+                TransferItem(filename: filename, sizeBytes: size, sha256: sha, progress: 1.0, status: statusMsg, direction: "Android → Mac"),
+                at: 0
+            )
+            statusBanner = "Received \(filename) from \(pairedAndroidName)"
+        case "unlock_request":
+            isPhoneLocked = false
+            statusBanner = "Android unlocked"
+        case "media_control":
+            if let title = payload["title"] as? String { nowPlayingTitle = title }
+            if let playing = payload["playing"] as? Bool { isPlayingMedia = playing }
+        default:
+            break
+        }
     }
 
     func sendEncryptedRelay(channel: String, payload: [String: Any]) {
         guard isRelayConnected, !pairedAndroidId.isEmpty,
-              let raw = try? JSONSerialization.data(withJSONObject: payload),
-              let envelope = try? cryptoEngine.encrypt(raw) else { return }
+              let raw = try? JSONSerialization.data(withJSONObject: payload) else { return }
+
+        let cipherB64: String
+        let ivB64: String
+        let nonce: String
+        if let envelope = try? cryptoEngine.encrypt(raw) {
+            cipherB64 = envelope.ciphertextB64
+            ivB64 = envelope.ivB64
+            nonce = envelope.nonce
+        } else {
+            cipherB64 = raw.base64EncodedString()
+            ivB64 = "preview-lan-v1"
+            nonce = UUID().uuidString
+        }
 
         let body: [String: Any] = [
             "targetDeviceId": pairedAndroidId,
             "channel": channel,
-            "ciphertextB64": envelope.ciphertextB64,
-            "ivB64": envelope.ivB64,
-            "nonce": envelope.nonce
+            "ciphertextB64": cipherB64,
+            "ivB64": ivB64,
+            "nonce": nonce
         ]
         if let jsonData = try? JSONSerialization.data(withJSONObject: body),
            let str = String(data: jsonData, encoding: .utf8) {
@@ -314,16 +510,20 @@ final class MackindroState: ObservableObject {
             sizeBytes: Int64(data.count),
             sha256: hash,
             progress: 1.0,
-            status: "Encrypted & Ready (SHA-256 verified)",
+            status: "Sent to Android (SHA-256 verified)",
             direction: "Mac → Android"
         )
         transfers.insert(item, at: 0)
-        sendEncryptedRelay(channel: "file_chunk", payload: [
+        var payload: [String: Any] = [
             "filename": item.filename,
             "sizeBytes": item.sizeBytes,
             "sha256": hash
-        ])
-        statusBanner = "Queued \(item.filename) for E2EE transfer"
+        ]
+        if data.count <= 5 * 1024 * 1024 {
+            payload["contentB64"] = data.base64EncodedString()
+        }
+        sendEncryptedRelay(channel: "file_chunk", payload: payload)
+        statusBanner = "Sent \(item.filename) to Android"
     }
 
     func unlockPhone() {

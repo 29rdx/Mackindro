@@ -1,5 +1,7 @@
 import express from 'express';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cookieParser from 'cookie-parser';
 import type { DatabaseSync } from 'node:sqlite';
 import { loadConfig, type AppConfig } from './config.js';
@@ -28,6 +30,7 @@ export function createMackindroServer(overrides?: Partial<AppConfig>): Mackindro
   const db = initDatabase(config.dbPath);
   const app = express();
 
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(buildSecurityHeaders());
   app.use(buildCorsMiddleware(config));
@@ -38,6 +41,11 @@ export function createMackindroServer(overrides?: Partial<AppConfig>): Mackindro
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'mackindro-relay', version: '1.0.0' });
   });
+
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const publicDir = path.resolve(__dirname, '../public');
+  app.use('/android', express.static(path.join(publicDir, 'android')));
+  app.get('/', (_req, res) => res.redirect('/android'));
 
   app.use('/api/v1/auth', buildAuthRateLimiter(), createAuthRouter(db, config));
   app.use('/api/v1/devices', buildApiRateLimiter(), createDevicesRouter(db, config));
@@ -70,7 +78,8 @@ export function createMackindroServer(overrides?: Partial<AppConfig>): Mackindro
 // Start server when run directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   const instance = createMackindroServer();
-  instance.server.listen(instance.config.port, '127.0.0.1', () => {
-    console.log(`Mackindro secure relay listening on http://127.0.0.1:${instance.config.port}`);
+  const host = process.env.HOST ?? '127.0.0.1';
+  instance.server.listen(instance.config.port, host, () => {
+    console.log(`Mackindro secure relay listening on http://${host}:${instance.config.port}`);
   });
 }

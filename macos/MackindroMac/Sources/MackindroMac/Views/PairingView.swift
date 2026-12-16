@@ -37,11 +37,18 @@ struct PairingView: View {
                                     .foregroundStyle(LiquidGlass.pureWhite)
                                     .monospacedDigit()
 
+                                Text(state.qrPayload)
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(LiquidGlass.textSecondary)
+                                    .textSelection(.enabled)
+
                                 Button("Regenerate Code") {
-                                    if state.isAuthenticated {
-                                        Task { await state.createPairingSession() }
-                                    } else {
-                                        state.regenerateLocalPairingPreview()
+                                    Task {
+                                        if state.isAuthenticated {
+                                            await state.createPairingSession()
+                                        } else {
+                                            await state.startInstantSession()
+                                        }
                                     }
                                 }
                                 .buttonStyle(MonochromeButtonStyle())
@@ -142,6 +149,11 @@ struct PairingView: View {
                             .textFieldStyle(.plain)
                             .padding(10)
                             .liquidGlassCard(cornerRadius: 10)
+
+                        Button("Create Account") {
+                            Task { await state.registerAndSignIn(email: state.loginEmailInput, password: state.loginPasswordInput) }
+                        }
+                        .buttonStyle(MonochromeButtonStyle())
 
                         Button("Sign In") {
                             Task { await state.signIn(email: state.loginEmailInput, password: state.loginPasswordInput) }

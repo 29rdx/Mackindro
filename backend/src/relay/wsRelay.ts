@@ -33,14 +33,21 @@ interface ConnectedSocket {
   windowStart: number;
 }
 
+const clientsByDevice = new Map<string, ConnectedSocket>();
+
+export function notifyDeviceEvent(deviceId: string, event: Record<string, unknown>): void {
+  const client = clientsByDevice.get(deviceId);
+  if (client && client.ws.readyState === WebSocket.OPEN) {
+    client.ws.send(JSON.stringify(event));
+  }
+}
+
 export function attachRelayWebSocket(server: Server, db: DatabaseSync, config: AppConfig): WebSocketServer {
   const wss = new WebSocketServer({
     server,
     path: '/ws/relay',
     maxPayload: 16 * 1024 * 1024
   });
-
-  const clientsByDevice = new Map<string, ConnectedSocket>();
 
   wss.on('connection', (ws, req) => {
     try {

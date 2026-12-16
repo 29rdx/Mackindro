@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#080808" />
+  <link rel="manifest" href="/android/manifest.json" />
+  <title>Mackindro — Continuity</title>
+  <style>
+    :root {
+      --bg: #070707;
+      --glass: rgba(255, 255, 255, 0.07);
+      --glass-strong: rgba(255, 255, 255, 0.14);
+      --border: rgba(255, 255, 255, 0.16);
+      --text: #f5f5f5;
+      --muted: #9b9b9b;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif; }
+    body {
+      margin: 0; padding: 16px 16px 84px; min-height: 100vh;
+      background: radial-gradient(circle at 20% 0%, #1c1c1c 0%, #050505 65%);
+      color: var(--text);
+    }
+    .wrap { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .header { display: flex; justify-content: space-between; align-items: center; }
+    .brand { font-size: 16px; font-weight: 700; letter-spacing: 3px; }
+    .pill {
+      font-size: 11px; padding: 6px 12px; border-radius: 999px;
+      background: var(--glass); border: 1px solid var(--border); color: var(--muted);
+      backdrop-filter: blur(18px);
+    }
+    .pill.online { background: #ffffff; color: #000000; border-color: #ffffff; font-weight: 600; }
+    .toast {
+      padding: 10px 14px; border-radius: 14px; font-size: 12px; font-weight: 500;
+      background: var(--glass-strong); border: 1px solid var(--border);
+      backdrop-filter: blur(20px); color: #ffffff;
+    }
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      background: var(--glass); padding: 5px; border-radius: 16px;
+      border: 1px solid var(--border); backdrop-filter: blur(20px);
+    }
+    .tab-btn {
+      padding: 9px 4px; border-radius: 12px; border: none; background: transparent;
+      color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { background: #ffffff; color: #000000; }
+    .panel { display: none; flex-direction: column; gap: 14px; }
+    .panel.active { display: flex; }
+    .card {
+      background: var(--glass); border: 1px solid var(--border);
+      border-radius: 20px; padding: 18px; backdrop-filter: blur(24px);
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+    input {
+      width: 100%; padding: 12px; border-radius: 12px;
+      background: rgba(0, 0, 0, 0.5); border: 1px solid var(--border);
+      color: var(--text); font-size: 14px; outline: none;
+    }
+    .code-input {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 24px; font-weight: 700; text-align: center; letter-spacing: 6px;
+    }
+    .row { display: flex; gap: 10px; }
+    button.btn {
+      flex: 1; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+      background: var(--glass-strong); color: var(--text); font-size: 13px; font-weight: 600;
+      cursor: pointer;
+    }
+    button.btn.primary { background: #ffffff; color: #000000; border-color: #ffffff; }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: #d4d4d4; max-height: 160px; overflow-y: auto;
+      background: rgba(0, 0, 0, 0.5); padding: 10px; border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    video { width: 100%; border-radius: 14px; display: none; border: 1px solid var(--border); }
+    .lock-box {
+      padding: 22px; text-align: center; border-radius: 16px;
+      background: rgba(0, 0, 0, 0.45); border: 1px solid var(--border);
+    }
+    .dl-link {
+      display: inline-block; margin-top: 6px; padding: 8px 12px; border-radius: 10px;
+      background: #ffffff; color: #000000; text-decoration: none; font-size: 12px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">MACKINDRO</div>
+      <div class="pill" id="statusPill">Ready to Pair</div>
+    </div>
+
+    <div class="toast" id="toastBanner">Enter the 6-digit code shown on your MacBook and tap Connect.</div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="connect">Connect</button>
+      <button class="tab-btn" data-tab="control">Control</button>
+      <button class="tab-btn" data-tab="files">Files & Clip</button>
+      <button class="tab-btn" data-tab="media">Notifs & Cam</button>
+    </div>
+
+    <!-- TAB 1: CONNECT -->
+    <div class="panel active" id="tab-connect">
+      <div class="card">
+        <h2>Instant 1-Tap Pairing</h2>
+        <p>Enter the 6-digit Security Code shown in Mackindro on your MacBook.</p>
+        <input id="secCode" class="code-input" type="tel" maxlength="6" placeholder="000000" />
+        <div class="row">
+          <button id="btnInstantPair" class="btn primary">Connect to MacBook</button>
+        </div>
+        <div class="row">
+          <button id="btnScanQr" class="btn">Scan Mac QR</button>
+          <button id="btnBluetooth" class="btn">Bluetooth Scan</button>
+        </div>
+        <video id="qrVideo" playsinline></video>
+      </div>
+
+      <div class="card">
+        <h2>Optional: Account / Cloud Sign-In</h2>
+        <p>Sign in with your account for persistent multi-device sync.</p>
+        <input id="email" type="email" placeholder="Email (e.g. you@gmail.com)" />
+        <input id="password" type="password" placeholder="Password (12+ chars, A-z, 0-9, symbol)" />
+        <div class="row">
+          <button id="btnRegister" class="btn">Create Account</button>
+          <button id="btnLogin" class="btn primary">Sign In</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: CONTROL & UNLOCK -->
+    <div class="panel" id="tab-control">
+      <div class="card">
+        <h2>Remote Display & Unlock</h2>
+        <div class="lock-box">
+          <div id="lockStateLabel" style="font-size:18px;font-weight:700;">LOCKED</div>
+          <p id="remoteCommandLabel" style="margin-top:6px;">Waiting for MacBook remote control or unlock...</p>
+        </div>
+        <div class="row">
+          <button id="btnLockLocal" class="btn">Lock Screen</button>
+          <button id="btnUnlockNotify" class="btn primary">Sync Unlocked State</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: FILES & CLIPBOARD -->
+    <div class="panel" id="tab-files">
+      <div class="card">
+        <h2>Universal Clipboard</h2>
+        <div class="row">
+          <input id="clipInput" type="text" placeholder="Type or paste text to send to Mac..." />
+          <button id="btnSendClip" class="btn primary" style="flex:0 0 96px;">Send</button>
+        </div>
+        <div id="receivedClipBox" style="font-size:12px;color:#d4d4d4;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Files & Photos Transfer</h2>
+        <p>Files sent from Android are saved directly to ~/Downloads/Mackindro on your MacBook.</p>
+        <input id="fileInput" type="file" />
+        <button id="btnSendFile" class="btn primary">Send File to MacBook</button>
+        <div id="receivedFilesBox"></div>
+      </div>
+    </div>
+
+    <!-- TAB 4: NOTIFICATIONS & MEDIA -->
+    <div class="panel" id="tab-media">
+      <div class="card">
+        <h2>Notifications & Quick Reply</h2>
+        <input id="notifInput" type="text" placeholder="Notification message..." value="Meeting starts in 5 minutes!" />
+        <button id="btnSendNotif" class="btn primary">Mirror Notification to Mac</button>
+        <div id="replyBox" style="font-size:12px;color:#d4d4d4;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Media & Continuity</h2>
+        <p id="mediaStateLabel">Media: Standby</p>
+        <div class="row">
+          <button id="btnSendMedia" class="btn primary">Sync Playing Track</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Live E2EE Event Feed</h2>
+      <div class="log" id="eventLog">Ready.</div>
+    </div>
+  </div>
+  <script src="/android/app.js"></script>
+</body>
+</html>

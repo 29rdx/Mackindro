@@ -48,19 +48,24 @@ export function buildSecurityHeaders() {
 }
 
 export function buildCorsMiddleware(config: AppConfig) {
-  return cors({
-    origin: (origin, callback) => {
-      // Allow native apps (no Origin header) or explicitly allowlisted origins
-      if (!origin) return callback(null, true);
-      if (config.allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      return callback(new Error('CORS origin denied'));
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Request-Nonce', 'X-Request-Timestamp']
-  });
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    const isSameOrigin = Boolean(origin && host && (origin === `https://${host}` || origin === `http://${host}`));
+
+    const middleware = cors({
+      origin: (reqOrigin, callback) => {
+        if (!reqOrigin || isSameOrigin || config.allowedOrigins.includes(reqOrigin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('CORS origin denied'));
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-CSRF-Token', 'X-Request-Nonce', 'X-Request-Timestamp']
+    });
+    middleware(req, res, next);
+  };
 }
 
 export function buildAuthRateLimiter() {
@@ -140,7 +145,9 @@ export function requireRole(role: 'user' | 'admin') {
 export function requireCsrfForCookies(req: Request, res: Response, next: NextFunction): void {
   const usesCookie = Boolean(req.cookies?.mackindro_access || req.cookies?.mackindro_refresh);
   const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-  if (!usesCookie || safeMethod) {
+  const hasBearer = req.headers.authorization?.startsWith('Bearer ');
+  const isAuthEntry = ['/api/v1/auth/login', '/api/v1/auth/register', '/api/v1/auth/google'].includes(req.path);
+  if (!usesCookie || safeMethod || hasBearer || isAuthEntry) {
     next();
     return;
   }
