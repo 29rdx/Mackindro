@@ -18,6 +18,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.ViewGroup
@@ -77,6 +79,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private val httpClient = OkHttpClient()
+private val mainHandler = Handler(Looper.getMainLooper())
 
 @Composable
 fun MackindroAppScreen() {
@@ -103,9 +106,11 @@ fun MackindroAppScreen() {
     val eventLog = remember { mutableStateListOf("Ready.") }
 
     fun logEvent(msg: String) {
-        statusText = msg
-        eventLog.add(0, msg)
-        if (eventLog.size > 30) eventLog.removeAt(eventLog.lastIndex)
+        mainHandler.post {
+            statusText = msg
+            eventLog.add(0, msg)
+            if (eventLog.size > 30) eventLog.removeAt(eventLog.lastIndex)
+        }
     }
 
     fun sendToMac(channel: String, payload: JSONObject) {
@@ -133,14 +138,18 @@ fun MackindroAppScreen() {
         val req = Request.Builder().url(wsUrl).build()
         webSocket = httpClient.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                isConnected = true
-                logEvent("Connected to MacBook! All features active.")
-                val svcIntent = Intent(context, MackindroRelayService::class.java).apply {
-                    putExtra("relayUrl", baseUrl)
-                    putExtra("token", token)
-                    putExtra("deviceId", devId)
+                mainHandler.post {
+                    isConnected = true
                 }
-                ContextCompat.startForegroundService(context, svcIntent)
+                logEvent("Connected to MacBook! All features active.")
+                runCatching {
+                    val svcIntent = Intent(context, MackindroRelayService::class.java).apply {
+                        putExtra("relayUrl", baseUrl)
+                        putExtra("token", token)
+                        putExtra("deviceId", devId)
+                    }
+                    ContextCompat.startForegroundService(context, svcIntent)
+                }
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
@@ -151,36 +160,38 @@ fun MackindroAppScreen() {
                     if (channel.isNotEmpty() && cipherB64.isNotEmpty()) {
                         val decoded = String(Base64.decode(cipherB64, Base64.DEFAULT), Charsets.UTF_8)
                         val payload = JSONObject(decoded)
-                        when (channel) {
-                            "clipboard" -> {
-                                val clip = payload.optString("text")
-                                lastMacClip = clip
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                cm.setPrimaryClip(ClipData.newPlainText("Mackindro", clip))
-                                logEvent("Clipboard synced from MacBook")
-                            }
-                            "unlock_request" -> {
-                                lockStateText = "UNLOCKED"
-                                lastControlMsg = "Unlocked remotely by MacBook!"
-                                logEvent("Phone unlocked from MacBook!")
-                            }
-                            "input_event" -> {
-                                if (payload.optString("key") == "lock") lockStateText = "LOCKED"
-                                lastControlMsg = "Mac Input: ${payload}"
-                                logEvent("Remote input: ${payload.optString("type", payload.optString("key"))}")
-                            }
-                            "notification" -> {
-                                if (payload.optString("action") == "reply") {
-                                    lastReplyMsg = "Mac Reply: ${payload.optString("text")}"
-                                    logEvent("Quick Reply from Mac: ${payload.optString("text")}")
+                        mainHandler.post {
+                            when (channel) {
+                                "clipboard" -> {
+                                    val clip = payload.optString("text")
+                                    lastMacClip = clip
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    cm.setPrimaryClip(ClipData.newPlainText("Mackindro", clip))
+                                    logEvent("Clipboard synced from MacBook")
                                 }
-                            }
-                            "media_control" -> {
-                                mediaStatus = "Command: ${payload.optString("cmd")}"
-                                logEvent("Media: ${payload.optString("cmd")}")
-                            }
-                            "file_chunk" -> {
-                                logEvent("Received file: ${payload.optString("filename")}")
+                                "unlock_request" -> {
+                                    lockStateText = "UNLOCKED"
+                                    lastControlMsg = "Unlocked remotely by MacBook!"
+                                    logEvent("Phone unlocked from MacBook!")
+                                }
+                                "input_event" -> {
+                                    if (payload.optString("key") == "lock") lockStateText = "LOCKED"
+                                    lastControlMsg = "Mac Input: $payload"
+                                    logEvent("Remote input: ${payload.optString("type", payload.optString("key"))}")
+                                }
+                                "notification" -> {
+                                    if (payload.optString("action") == "reply") {
+                                        lastReplyMsg = "Mac Reply: ${payload.optString("text")}"
+                                        logEvent("Quick Reply from Mac: ${payload.optString("text")}")
+                                    }
+                                }
+                                "media_control" -> {
+                                    mediaStatus = "Command: ${payload.optString("cmd")}"
+                                    logEvent("Media: ${payload.optString("cmd")}")
+                                }
+                                "file_chunk" -> {
+                                    logEvent("Received file: ${payload.optString("filename")}")
+                                }
                             }
                         }
                     }
@@ -188,7 +199,7 @@ fun MackindroAppScreen() {
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                isConnected = false
+                mainHandler.post { isConnected = false }
                 logEvent("Relay disconnected: ${t.message}")
             }
         })
@@ -382,8 +393,10 @@ fun MackindroAppScreen() {
                                         }
                                         permissionLauncher.launch(perms)
                                         scanBluetoothForMac(context, ::logEvent) { foundCode ->
-                                            securityCode = foundCode
-                                            pairWithCode(relayUrl, foundCode)
+                                            mainHandler.post {
+                                                securityCode = foundCode
+                                                pairWithCode(relayUrl, foundCode)
+                                            }
                                         }
                                     },
                                     border = BorderStroke(1.dp, LiquidGlassColors.Hairline),
@@ -396,15 +409,17 @@ fun MackindroAppScreen() {
                             if (showQrScanner) {
                                 QrCameraPreview(
                                     onQrDetected = { raw ->
-                                        showQrScanner = false
-                                        runCatching {
-                                            val uri = Uri.parse(raw)
-                                            val hostUrl = "${uri.scheme}://${uri.authority}"
-                                            val code = uri.getQueryParameter("code") ?: ""
-                                            if (hostUrl.startsWith("http")) relayUrl = hostUrl
-                                            if (code.length == 6) {
-                                                securityCode = code
-                                                pairWithCode(relayUrl, code)
+                                        mainHandler.post {
+                                            showQrScanner = false
+                                            runCatching {
+                                                val uri = Uri.parse(raw)
+                                                val hostUrl = "${uri.scheme}://${uri.authority}"
+                                                val code = uri.getQueryParameter("code") ?: ""
+                                                if (hostUrl.startsWith("http")) relayUrl = hostUrl
+                                                if (code.length == 6) {
+                                                    securityCode = code
+                                                    pairWithCode(relayUrl, code)
+                                                }
                                             }
                                         }
                                     }

@@ -31,7 +31,11 @@ class MackindroRelayService : Service() {
             .setContentText("Connected securely to MacBook")
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .build()
-        startForeground(101, notification)
+        try {
+            startForeground(101, notification)
+        } catch (_: Exception) {
+            // Avoid crashing if foreground service restrictions apply
+        }
 
         val relayUrl = intent?.getStringExtra("relayUrl")
         val token = intent?.getStringExtra("token")
