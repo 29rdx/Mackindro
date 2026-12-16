@@ -388,11 +388,23 @@ final class MackindroState: ObservableObject {
         guard !accessToken.isEmpty, !deviceId.isEmpty else { return }
         let wsBase = serverUrl.replacingOccurrences(of: "https://", with: "wss://").replacingOccurrences(of: "http://", with: "ws://")
         guard let url = URL(string: "\(wsBase)/ws/relay?deviceId=\(deviceId)&token=\(accessToken)") else { return }
-        let task = URLSession.shared.webSocketTask(with: url)
+        let task = urlSession.webSocketTask(with: url)
+        task.maximumMessageSize = 32 * 1024 * 1024
         task.resume()
         self.webSocketTask = task
         self.isRelayConnected = true
         listenRelayMessages(task)
+        startKeepalivePing(task)
+    }
+
+    private func startKeepalivePing(_ task: URLSessionWebSocketTask) {
+        Task { [weak self] in
+            while let self, self.webSocketTask === task, self.isRelayConnected {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard self.webSocketTask === task, self.isRelayConnected else { break }
+                task.sendPing { _ in }
+            }
+        }
     }
 
     private func listenRelayMessages(_ task: URLSessionWebSocketTask) {
@@ -407,6 +419,10 @@ final class MackindroState: ObservableObject {
                     self.listenRelayMessages(task)
                 case .failure:
                     self.isRelayConnected = false
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if !self.accessToken.isEmpty && !self.deviceId.isEmpty {
+                        self.connectRelayWebSocket()
+                    }
                 }
             }
         }
@@ -534,7 +550,7 @@ final class MackindroState: ObservableObject {
             "sizeBytes": item.sizeBytes,
             "sha256": hash
         ]
-        if data.count <= 5 * 1024 * 1024 {
+        if data.count <= 15 * 1024 * 1024 {
             payload["contentB64"] = data.base64EncodedString()
         }
         sendEncryptedRelay(channel: "file_chunk", payload: payload)

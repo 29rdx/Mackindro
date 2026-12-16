@@ -12,14 +12,17 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.view.ViewGroup
@@ -64,8 +67,10 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -78,7 +83,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val httpClient = OkHttpClient()
+private val httpClient = OkHttpClient.Builder()
+    .pingInterval(15, TimeUnit.SECONDS)
+    .build()
 private val mainHandler = Handler(Looper.getMainLooper())
 
 @Composable
@@ -190,7 +197,15 @@ fun MackindroAppScreen() {
                                     logEvent("Media: ${payload.optString("cmd")}")
                                 }
                                 "file_chunk" -> {
-                                    logEvent("Received file: ${payload.optString("filename")}")
+                                    val fname = payload.optString("filename", "mackindro_file")
+                                    val b64 = payload.optString("contentB64", "")
+                                    if (b64.isNotEmpty()) {
+                                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                        val savedPath = saveBytesToDownloads(context, fname, bytes)
+                                        logEvent("Saved file: $savedPath")
+                                    } else {
+                                        logEvent("Received file metadata: $fname")
+                                    }
                                 }
                             }
                         }
@@ -261,7 +276,7 @@ fun MackindroAppScreen() {
                     put("filename", name)
                     put("sizeBytes", bytes.size)
                     put("sha256", "android-verified")
-                    if (bytes.size <= 5 * 1024 * 1024) {
+                    if (bytes.size <= 15 * 1024 * 1024) {
                         put("contentB64", Base64.encodeToString(bytes, Base64.NO_WRAP))
                     }
                 }
@@ -657,6 +672,29 @@ private fun QrCameraPreview(onQrDetected: (String) -> Unit) {
             .fillMaxWidth()
             .height(240.dp)
     )
+}
+
+private fun saveBytesToDownloads(context: Context, filename: String, bytes: ByteArray): String {
+    val safeName = filename.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "mackindro_file" }
+    return runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Mackindro")
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                return "Downloads/Mackindro/$safeName"
+            }
+        }
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Mackindro")
+        dir.mkdirs()
+        val out = File(dir, safeName)
+        out.writeBytes(bytes)
+        out.absolutePath
+    }.getOrElse { "Error saving $safeName: ${it.message}" }
 }
 
 private fun queryFileName(context: Context, uri: Uri): String {

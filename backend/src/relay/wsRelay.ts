@@ -20,7 +20,7 @@ const envelopeSchema = z.object({
     'av_stream',
     'ping'
   ]),
-  ciphertextB64: z.string().min(1).max(16 * 1024 * 1024),
+  ciphertextB64: z.string().min(1).max(32 * 1024 * 1024),
   ivB64: z.string().min(12).max(64),
   nonce: z.string().min(8).max(128)
 });
@@ -46,7 +46,7 @@ export function attachRelayWebSocket(server: Server, db: DatabaseSync, config: A
   const wss = new WebSocketServer({
     server,
     path: '/ws/relay',
-    maxPayload: 16 * 1024 * 1024
+    maxPayload: 32 * 1024 * 1024
   });
 
   wss.on('connection', (ws, req) => {
